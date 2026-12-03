@@ -89,6 +89,15 @@ let activeTabId = null; // ID of active Tab
 
 // Render task reference for PDF.js to avoid concurrent render collisions
 let activeRenderTask = null;
+let pdfRenderGeneration = 0;
+
+// Certains systèmes (clé USB, dossiers cloud, TBI Windows) ne renseignent pas file.type :
+// on se rabat alors sur l'extension du fichier.
+function isPdfFile(file) {
+    if (!file) return false;
+    const t = (file.type || '').toLowerCase();
+    return t === 'application/pdf' || t === 'application/x-pdf' || /\.pdf$/i.test(file.name || '');
+}
 let isThumbnailsPanelOpen = false;
 
 // Compass states
@@ -148,7 +157,7 @@ window.addEventListener('DOMContentLoaded', () => {
             
             if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
                 const file = e.dataTransfer.files[0];
-                if (file.type === 'application/pdf') {
+                if (isPdfFile(file)) {
                     importPdfFile(file);
                 } else if (file.type.startsWith('image/')) {
                     // Positionnement exact au point de dépôt
@@ -3492,7 +3501,7 @@ window.addTextToWhiteboard = function(text) {
 
 // --- PDF IMPORT AND RENDERING ---
 function importPdfFile(file) {
-    if (!file || file.type !== 'application/pdf') return;
+    if (!isPdfFile(file)) return;
     saveActiveTabTextboxes();
     
     const fileReader = new FileReader();
@@ -3557,7 +3566,7 @@ function importPdfFile(file) {
             debouncedSaveWhiteboard();
         }).catch(err => {
             console.error("PDF Loading Error:", err);
-            alert("Erreur lors de la lecture du fichier PDF.");
+            alert("Erreur lors de la lecture du fichier PDF :\n" + (err && err.message ? err.message : err));
         });
     };
     fileReader.readAsArrayBuffer(file);
@@ -3565,7 +3574,7 @@ function importPdfFile(file) {
 
 window.relinkPdfToActiveTab = function(file) {
     const tab = getActiveTab();
-    if (!tab || tab.type !== 'pdf' || !file || file.type !== 'application/pdf') return;
+    if (!tab || tab.type !== 'pdf' || !isPdfFile(file)) return;
     
     const fileReader = new FileReader();
     fileReader.onload = function() {
@@ -3592,7 +3601,7 @@ window.relinkPdfToActiveTab = function(file) {
             debouncedSaveWhiteboard();
         }).catch(err => {
             console.error("PDF Relink Error:", err);
-            alert("Erreur lors de la lecture du fichier PDF.");
+            alert("Erreur lors de la lecture du fichier PDF :\n" + (err && err.message ? err.message : err));
         });
     };
     fileReader.readAsArrayBuffer(file);
@@ -3612,7 +3621,7 @@ function loadImportedFile(event) {
     const file = event.target.files[0];
     if (!file) return;
     
-    if (file.type === 'application/pdf') {
+    if (isPdfFile(file)) {
         importPdfFile(file);
     } else if (file.type.startsWith('image/')) {
         loadImageAsNewTab(file);
@@ -3842,13 +3851,20 @@ function renderPdfPage() {
     
     const pageNum = tab.currentPage;
     
-    // Cancel active render task to avoid conflicts
-    if (activeRenderTask) {
-        activeRenderTask.cancel();
+    // Un seul rendu à la fois sur le canvas de fond : on annule le précédent,
+    // on attend qu'il soit réellement arrêté, et seul le rendu le plus récent dessine.
+    const myGeneration = ++pdfRenderGeneration;
+    const previousTask = activeRenderTask;
+    if (previousTask) {
+        previousTask.cancel();
         activeRenderTask = null;
     }
     
-    tab.pdfDoc.getPage(pageNum).then(page => {
+    tab.pdfDoc.getPage(pageNum).then(async page => {
+        if (previousTask) {
+            try { await previousTask.promise; } catch (e) { /* annulé */ }
+        }
+        if (myGeneration !== pdfRenderGeneration) return;
         const bgCanvas = document.getElementById('bg-canvas');
         if (!bgCanvas) return;
         const bgCtx = bgCanvas.getContext('2d');
