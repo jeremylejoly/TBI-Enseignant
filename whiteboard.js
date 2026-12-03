@@ -98,6 +98,23 @@ function isPdfFile(file) {
     const t = (file.type || '').toLowerCase();
     return t === 'application/pdf' || t === 'application/x-pdf' || /\.pdf$/i.test(file.name || '');
 }
+
+// Petit message temporaire en bas de l'écran (suivi de l'import des documents)
+function showImportToast(message, isError) {
+    let toast = document.getElementById('tbi-import-toast');
+    if (!toast) {
+        toast = document.createElement('div');
+        toast.id = 'tbi-import-toast';
+        toast.style.cssText = 'position:fixed;left:50%;bottom:110px;transform:translateX(-50%);z-index:99999;padding:12px 20px;border:3px solid #111;border-radius:14px;font:600 15px system-ui,sans-serif;box-shadow:4px 4px 0 #000;max-width:80vw;white-space:pre-line;pointer-events:none';
+        document.body.appendChild(toast);
+    }
+    toast.style.background = isError ? '#fee2e2' : '#fff';
+    toast.style.color = isError ? '#991b1b' : '#111';
+    toast.textContent = message;
+    toast.style.display = 'block';
+    clearTimeout(toast._hideTimer);
+    toast._hideTimer = setTimeout(() => { toast.style.display = 'none'; }, isError ? 15000 : 4000);
+}
 let isThumbnailsPanelOpen = false;
 
 // Compass states
@@ -3502,9 +3519,19 @@ window.addTextToWhiteboard = function(text) {
 // --- PDF IMPORT AND RENDERING ---
 function importPdfFile(file) {
     if (!isPdfFile(file)) return;
-    saveActiveTabTextboxes();
+    showImportToast('Ouverture de « ' + file.name + ' »…');
+    try { saveActiveTabTextboxes(); } catch (e) { console.warn('[Import] saveActiveTabTextboxes :', e); }
+    
+    if (typeof pdfjsLib === 'undefined') {
+        showImportToast('Le lecteur PDF (pdf.min.js) n\'est pas chargé.\nRechargez la page (Cmd+Maj+R).', true);
+        return;
+    }
     
     const fileReader = new FileReader();
+    fileReader.onerror = function() {
+        console.error('[Import] FileReader :', fileReader.error);
+        showImportToast('Le fichier n\'a pas pu être lu sur le disque.\n' + (fileReader.error ? fileReader.error.message : ''), true);
+    };
     fileReader.onload = function() {
         const arrayBuffer = this.result;
         // Copie intacte pour la sauvegarde : pdf.js "transfère" (vide) le buffer qu'on lui donne
@@ -3513,8 +3540,15 @@ function importPdfFile(file) {
         
         pdfjsLib.GlobalWorkerOptions.workerSrc = 'pdf.worker.min.js';
         
+        let pdfSettled = false;
+        const pdfTimeout = setTimeout(() => {
+            if (!pdfSettled) showImportToast('Le PDF met anormalement longtemps à s\'ouvrir (plus de 20 s).', true);
+        }, 20000);
+        
         pdfjsLib.getDocument(typedarray).promise.then(pdf => {
-            saveActiveTabTextboxes();
+            pdfSettled = true;
+            clearTimeout(pdfTimeout);
+            try { saveActiveTabTextboxes(); } catch (e) { console.warn('[Import] saveActiveTabTextboxes :', e); }
             
             // Save widget states of current tab
             const currentTab = getActiveTab();
@@ -3564,9 +3598,12 @@ function importPdfFile(file) {
                 renderThumbnails();
             }
             debouncedSaveWhiteboard();
+            showImportToast('« ' + file.name + ' » ouvert (' + pdf.numPages + ' page' + (pdf.numPages > 1 ? 's' : '') + ').');
         }).catch(err => {
+            pdfSettled = true;
+            clearTimeout(pdfTimeout);
             console.error("PDF Loading Error:", err);
-            alert("Erreur lors de la lecture du fichier PDF :\n" + (err && err.message ? err.message : err));
+            showImportToast("Erreur lors de l'ouverture du PDF :\n" + (err && err.message ? err.message : err), true);
         });
     };
     fileReader.readAsArrayBuffer(file);
@@ -3618,11 +3655,17 @@ function loadPdfFile(event) {
 }
 
 function loadImportedFile(event) {
-    const file = event.target.files[0];
+    const file = event.target.files && event.target.files[0];
     if (!file) return;
+    console.log('[Import] Fichier choisi :', file.name, '| type :', JSON.stringify(file.type), '|', file.size, 'octets');
     
     if (isPdfFile(file)) {
-        importPdfFile(file);
+        try {
+            importPdfFile(file);
+        } catch (err) {
+            console.error('[Import] Erreur :', err);
+            showImportToast('Impossible d\'ouvrir le PDF :\n' + (err && err.message ? err.message : err), true);
+        }
     } else if (file.type.startsWith('image/')) {
         loadImageAsNewTab(file);
     } else {
