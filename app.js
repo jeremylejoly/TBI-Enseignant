@@ -401,6 +401,13 @@ function centerWidget(widgetEl) {
     widgetEl.style.top = Math.max(0, top) + 'px';
 }
 
+function unzoomPx(val) {
+    const n = parseFloat(val);
+    if (!val || isNaN(n)) return val || '';
+    const z = (typeof zoomScale === 'number' && zoomScale > 0) ? zoomScale : 1;
+    return (n / z) + 'px';
+}
+
 // Save all geometric and visibility states of widgets for the current tab
 function saveWidgetStatesForTab(tab) {
     if (!tab) return;
@@ -420,18 +427,19 @@ function saveWidgetStatesForTab(tab) {
         },
         aristo: {
             visible: !!widgetStates.aristo,
-            left: aristoEl ? aristoEl.style.left : '',
-            top: aristoEl ? aristoEl.style.top : '',
+            // Sauvegardé à l'échelle 100 % (le zoom est remis à 100 % au changement d'onglet)
+            left: aristoEl ? unzoomPx(aristoEl.style.left) : '',
+            top: aristoEl ? unzoomPx(aristoEl.style.top) : '',
             angle: (typeof window.getAristoAngle === 'function') ? window.getAristoAngle() : 0,
-            width: aristoEl ? aristoEl.style.width : ''
+            width: aristoEl ? unzoomPx(aristoEl.style.width) : ''
         },
         compass: {
             visible: !!widgetStates.compass,
-            left: compassEl ? compassEl.style.left : '',
-            top: compassEl ? compassEl.style.top : '',
+            left: compassEl ? unzoomPx(compassEl.style.left) : '',
+            top: compassEl ? unzoomPx(compassEl.style.top) : '',
             angle: (typeof window.getCompassAngle === 'function') ? window.getCompassAngle() : 0,
             rOffset: (typeof window.getCompassROffset === 'function') ? window.getCompassROffset() : 40,
-            width: compassEl ? compassEl.style.width : ''
+            width: compassEl ? unzoomPx(compassEl.style.width) : ''
         },
         fractions: {
             visible: !!widgetStates.fractions,

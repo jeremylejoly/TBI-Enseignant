@@ -16,7 +16,8 @@ const toolConfigs = {
     pen2: { color: '#3b82f6', width: 2 },         // Stylo Bleu (Fin 2px par défaut)
     pen3: { color: '#ef4444', width: 2 },         // Stylo Rouge (Fin 2px par défaut)
     highlighter: { color: '#eab308', width: 4.5 }, // Fluo Jaune (Fin 4.5px par défaut)
-    line: { color: '#1e293b', width: 2 }            // Règle
+    line: { color: '#1e293b', width: 2 },           // Règle
+    line2: { color: '#1e293b', width: 2 }           // Règle n°2 (copie de la première)
 };
 let activePen = 'pen1';
 
@@ -1122,6 +1123,12 @@ function saveActiveTabTextboxes() {
         activeTab.pages[pageNum] = pageData;
     }
     
+    pageData.textboxes = collectTextboxItems(activeTab, pageNum);
+    debouncedSaveWhiteboard();
+}
+
+// Lit l'état actuel des zones de texte, post-its et images (sans sauvegarder)
+function collectTextboxItems(activeTab, pageNum) {
     const items = [];
     
     // 1. Collect all movable images
@@ -1162,8 +1169,7 @@ function saveActiveTabTextboxes() {
         });
     });
     
-    pageData.textboxes = items;
-    debouncedSaveWhiteboard();
+    return items;
 }
 
 function restoreActiveTabTextboxes() {
@@ -1857,6 +1863,7 @@ function handlePointerDown(e) {
         // Aligner précisément le curseur d'écriture avec le clic de l'utilisateur :
         // - Horizontalement : soustraire la bordure (1) et le padding-left (3) = 4 (en coordonnées 1x, ils suivent le zoom)
         // - Verticalement : soustraire la bordure + padding-top (2, en coordonnées 1x), et la hauteur de la ligne (environ 80% de la taille de police = 9.6px) pour que la ligne d'écriture soit sur le clic
+        saveStateToUndo(true);
         createTextbox(x - 4, y - 2 - 0.65 * defaultFontSize, "", defaultFontSize, false, '#4f46e5');
         return;
     }
@@ -2593,15 +2600,15 @@ function setWhiteboardTool(toolName) {
         isClickingActive = (activeTool === 'pen' && activePen === toolName);
     } else if (toolName === 'highlighter') {
         isClickingActive = (activeTool === 'highlighter');
-    } else if (toolName === 'line') {
-        isClickingActive = (activeTool === 'shape' && shapeType === 'line');
+    } else if (toolName === 'line' || toolName === 'line2') {
+        isClickingActive = (activeTool === 'shape' && shapeType === 'line' && shapeToolSource === toolName);
     } else {
         isClickingActive = (activeTool === toolName);
     }
     
     if (isClickingActive) {
         // Si on clique sur l'outil déjà actif, on affiche/masque ses réglages instantanément
-        if (toolName === 'pen1' || toolName === 'pen2' || toolName === 'pen3' || toolName === 'highlighter' || toolName === 'line' || toolName === 'eraser') {
+        if (toolName === 'pen1' || toolName === 'pen2' || toolName === 'pen3' || toolName === 'highlighter' || toolName === 'line' || toolName === 'line2' || toolName === 'eraser') {
             toggleToolSettingsPopover(toolName, `tool-btn-${toolName}`);
             return;
         }
@@ -2623,12 +2630,12 @@ function setWhiteboardTool(toolName) {
     } else if (toolName === 'shape') {
         shapeToolSource = 'shape';
         setShapeType(lastShapeType);
-    } else if (toolName === 'line') {
+    } else if (toolName === 'line' || toolName === 'line2') {
         targetTool = 'shape';
-        shapeToolSource = 'line';
+        shapeToolSource = toolName;
         shapeType = 'line';
-        strokeColor = toolConfigs.line.color;
-        strokeWidth = toolConfigs.line.width;
+        strokeColor = toolConfigs[toolName].color;
+        strokeWidth = toolConfigs[toolName].width;
     } else if (toolName === 'highlighter') {
         targetTool = 'highlighter';
         strokeColor = toolConfigs.highlighter.color;
@@ -2883,6 +2890,12 @@ function updateToolButtonStyles() {
         const svg = lineBtn.querySelector('svg');
         if (svg) svg.style.color = toolConfigs.line.color;
     }
+    const line2Btn = document.getElementById('tool-btn-line2');
+    if (line2Btn) {
+        line2Btn.style.color = toolConfigs.line2.color;
+        const svg = line2Btn.querySelector('svg');
+        if (svg) svg.style.color = toolConfigs.line2.color;
+    }
 }
 
 // Logique d'animation pour le pointeur laser
@@ -3094,6 +3107,8 @@ function createTextbox(x, y, initialText = "", fontSize = 12, underline = false,
     deleteBtn.title = 'Supprimer cette zone de texte';
     deleteBtn.addEventListener('click', (e) => {
         e.stopPropagation();
+        clearTimeout(textboxBlurTimeout);
+        saveStateToUndo(true); // permet de récupérer la zone avec la flèche « Annuler »
         textBox.remove();
         hideTextboxToolbar();
         saveActiveTabTextboxes();
@@ -3130,8 +3145,15 @@ function createTextbox(x, y, initialText = "", fontSize = 12, underline = false,
         saveActiveTabTextboxes();
     });
     
+    let textBeforeEdit = null;
+    let textboxesBeforeEdit = null;
     textSpan.addEventListener('focus', () => {
         clearTimeout(textboxBlurTimeout);
+        if (textBeforeEdit === null) {
+            textBeforeEdit = textSpan.textContent;
+            const t = getActiveTab();
+            textboxesBeforeEdit = t ? collectTextboxItems(t, t.currentPage) : null;
+        }
         if (textSpan.textContent === "Écrivez ici...") {
             textSpan.textContent = "";
         }
@@ -3144,6 +3166,14 @@ function createTextbox(x, y, initialText = "", fontSize = 12, underline = false,
                 textSpan.textContent = "Écrivez ici...";
             }
             hideTextboxToolbar();
+            // Mémoriser l'ancien texte dans l'historique (sauf pour une zone qui vient d'être créée)
+            if (textBeforeEdit !== null && textboxesBeforeEdit && textBox.isConnected &&
+                textSpan.textContent !== textBeforeEdit &&
+                textBeforeEdit.trim() !== '' && textBeforeEdit !== "Écrivez ici...") {
+                saveStateToUndo(true, textboxesBeforeEdit);
+            }
+            textBeforeEdit = null;
+            textboxesBeforeEdit = null;
             saveActiveTabTextboxes();
         }, 250);
     });
@@ -4279,7 +4309,35 @@ function cloneVectorElements(elements) {
 }
 
 // --- UNDO / REDO HISTORY ---
-function saveStateToUndo() {
+// Chaque étape d'historique contient les tracés et, pour les actions sur les zones de texte /
+// post-its / images (création, suppression, modification), l'état de ces zones (withTextboxes).
+function makeUndoSnapshot(tab, withTextboxes, textboxesOverride) {
+    const pageData = tab.pages[tab.currentPage];
+    const snap = { elements: cloneVectorElements(pageData.elements), withTextboxes: !!withTextboxes };
+    if (withTextboxes) {
+        snap.textboxes = textboxesOverride
+            ? textboxesOverride.map(tb => ({ ...tb }))
+            : collectTextboxItems(tab, tab.currentPage);
+    }
+    return snap;
+}
+
+function applyUndoSnapshot(tab, snap) {
+    const pageData = tab.pages[tab.currentPage];
+    // Compatibilité : anciennes étapes = simple tableau de tracés
+    if (Array.isArray(snap)) {
+        pageData.elements = snap;
+        return;
+    }
+    pageData.elements = snap.elements || [];
+    if (snap.withTextboxes && snap.textboxes) {
+        pageData.textboxes = snap.textboxes.map(tb => ({ ...tb }));
+        hideTextboxToolbar();
+        restoreActiveTabTextboxes();
+    }
+}
+
+function saveStateToUndo(withTextboxes = false, textboxesOverride = null) {
     const tab = getActiveTab();
     if (!tab) return;
     const pageData = tab.pages[tab.currentPage];
@@ -4287,8 +4345,8 @@ function saveStateToUndo() {
     
     if (!pageData.undoStack) pageData.undoStack = [];
     
-    // Save fast cloned elements state
-    pageData.undoStack.push(cloneVectorElements(pageData.elements));
+    // Save fast cloned elements state (+ zones de texte si nécessaire)
+    pageData.undoStack.push(makeUndoSnapshot(tab, withTextboxes, textboxesOverride));
     
     if (pageData.undoStack.length > maxHistorySteps) {
         pageData.undoStack.shift();
@@ -4306,8 +4364,10 @@ function undo() {
     
     if (!pageData.redoStack) pageData.redoStack = [];
     
-    pageData.redoStack.push(cloneVectorElements(pageData.elements));
-    pageData.elements = pageData.undoStack.pop();
+    const snap = pageData.undoStack.pop();
+    const withTb = !Array.isArray(snap) && snap.withTextboxes;
+    pageData.redoStack.push(makeUndoSnapshot(tab, withTb));
+    applyUndoSnapshot(tab, snap);
     
     selectedElement = null;
     redrawDrawingCanvas();
@@ -4326,8 +4386,10 @@ function redo() {
     
     if (!pageData.undoStack) pageData.undoStack = [];
     
-    pageData.undoStack.push(cloneVectorElements(pageData.elements));
-    pageData.elements = pageData.redoStack.pop();
+    const snap = pageData.redoStack.pop();
+    const withTb = !Array.isArray(snap) && snap.withTextboxes;
+    pageData.undoStack.push(makeUndoSnapshot(tab, withTb));
+    applyUndoSnapshot(tab, snap);
     
     selectedElement = null;
     redrawDrawingCanvas();
@@ -4375,7 +4437,7 @@ function clearCurrentTab() {
     if (!tab) return;
     
     if (confirm("Voulez-vous effacer tous vos tracés et textes sur cette page ?")) {
-        saveStateToUndo();
+        saveStateToUndo(true);
         const pageData = tab.pages[tab.currentPage];
         if (pageData) {
             pageData.elements = [];
@@ -4667,6 +4729,7 @@ function createMovableImage(x, y, w, h, src, imageId = null) {
     deleteBtn.title = "Supprimer cette image";
     deleteBtn.addEventListener('click', (e) => {
         e.stopPropagation();
+        saveStateToUndo(true);
         if (selectedImage === imgBox) selectedImage = null;
         imgBox.remove();
         saveActiveTabTextboxes();
@@ -4793,6 +4856,7 @@ function triggerToolAction(actionName) {
         const x = (scrollLeft + clientWidth / 2 - 70) / zoomScale;
         const y = (scrollTop + clientHeight / 2 - 50) / zoomScale;
         
+        saveStateToUndo(true);
         createTextbox(x, y, "", 10, false, '#1e293b', true);
         saveActiveTabTextboxes();
     }
@@ -4813,11 +4877,46 @@ function applyZoom(newScale, viewportX, viewportY) {
     zoomScale = parseFloat(targetScale.toFixed(2));
     updateZoomUI();
     
+    // L'équerre et le compas restent posés au même endroit de la feuille (position et taille suivent le zoom)
+    scaleAristoWithZoom(zoomScale / oldScale);
+    scaleCompassWithZoom(zoomScale / oldScale);
+    
     const newScrollLeft = (scrollLeft + viewportX) * (zoomScale / oldScale) - viewportX;
     const newScrollTop = (scrollTop + viewportY) * (zoomScale / oldScale) - viewportY;
     
     container.scrollLeft = newScrollLeft;
     container.scrollTop = newScrollTop;
+}
+
+function scaleAristoWithZoom(ratio) {
+    const el = document.getElementById('floating-widget-aristo');
+    if (!el || !isFinite(ratio) || ratio === 1) return;
+    const left = parseFloat(el.style.left) || 0;
+    const top = parseFloat(el.style.top) || 0;
+    const width = parseFloat(el.style.width) || el.offsetWidth || 250;
+    const newWidth = width * ratio;
+    el.style.left = (left * ratio) + 'px';
+    el.style.top = (top * ratio) + 'px';
+    el.style.width = newWidth + 'px';
+    el.style.height = (newWidth / 2) + 'px';
+    const slider = el.querySelector('input[type="range"]');
+    if (slider) slider.value = Math.round(newWidth);
+}
+
+function scaleCompassWithZoom(ratio) {
+    const el = document.getElementById('floating-widget-compass');
+    if (!el || !isFinite(ratio) || ratio === 1) return;
+    const left = parseFloat(el.style.left) || 0;
+    const top = parseFloat(el.style.top) || 0;
+    const width = parseFloat(el.style.width) || el.offsetWidth || 130;
+    const newWidth = width * ratio;
+    el.style.left = (left * ratio) + 'px';
+    el.style.top = (top * ratio) + 'px';
+    el.style.width = newWidth + 'px';
+    el.style.height = (newWidth * 1.3) + 'px';
+    const slider = el.querySelector('input[type="range"]');
+    if (slider) slider.value = Math.round(newWidth);
+    if (typeof renderCompassState === 'function') renderCompassState();
 }
 
 function setEraserSize(val) {

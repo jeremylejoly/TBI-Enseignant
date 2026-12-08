@@ -83,7 +83,8 @@ function renderCompassState() {
             const widgetRect = widget.getBoundingClientRect();
             const scale = widgetRect.width / 200;
             const canvasRadius = (2 * compassROffset) * scale;
-            cm = (canvasRadius / 40).toFixed(1);
+            const z = (typeof zoomScale === 'number' && zoomScale > 0) ? zoomScale : 1;
+            cm = (canvasRadius / z / 40).toFixed(1);
         }
         if (cardRadius) cardRadius.textContent = cm;
         if (cardAngle) cardAngle.textContent = `${Math.round(compassAngle)}°`;
@@ -102,8 +103,9 @@ function updateCompassRadiusLabel() {
     // Calculate the drawing canvas radius
     const canvasRadius = (2 * compassROffset) * scale;
     
-    // Convert pixels to cm (40 pixels = 1 cm)
-    const cm = (canvasRadius / 40).toFixed(1);
+    // Convert pixels to cm (40 pixels = 1 cm à 100 % ; on retire l'effet du zoom)
+    const z = (typeof zoomScale === 'number' && zoomScale > 0) ? zoomScale : 1;
+    const cm = (canvasRadius / z / 40).toFixed(1);
     
     label.textContent = `${cm} cm`;
 }
