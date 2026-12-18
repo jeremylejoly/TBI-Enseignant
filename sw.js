@@ -1,5 +1,5 @@
 // Service Worker for TBI Enseignant — sw.js
-const CACHE_NAME = 'tbi-enseignant-cache-v141';
+const CACHE_NAME = 'tbi-enseignant-cache-v143';
 const ASSETS_TO_CACHE = [
     './',
     './index.html',
@@ -23,6 +23,9 @@ const ASSETS_TO_CACHE = [
     './abaque.js',
     './abaque_conversions.html',
     './bescherelle_nouvelle_orthographe.html',
+    './calendrier-avent.html',
+    './fonts/Fredoka.ttf',
+    './fonts/MountainsofChristmas-Bold.ttf',
     './horloge.js',
     './programme_P5_P6.html',
     './pdf.min.js',
